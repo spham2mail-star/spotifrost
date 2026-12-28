@@ -974,7 +974,7 @@ fn start_with_computer_choices(
         (
             Some(Start::Hidden),
             if cfg!(target_os = "macos") {
-                gettext(locale, "In the menu bar")
+                gettext(locale, "In the notch")
             } else {
                 gettext(locale, "In the tray")
             },
@@ -1001,7 +1001,7 @@ fn start_with_computer_detail(
         if cfg!(target_os = "macos") {
             gettext(
                 locale,
-                "Starting in the menu bar needs Keep music playing when the window closes. Until then, the window opens.",
+                "Starting in the notch needs Keep music playing when the window closes. Until then, the window opens.",
             )
         } else {
             gettext(
@@ -1012,7 +1012,7 @@ fn start_with_computer_detail(
     } else if cfg!(target_os = "macos") {
         gettext(
             locale,
-            "Open Spotifrost when you log in, with its window or in the menu bar.",
+            "Open Spotifrost when you log in, with its window, or in the notch with your last song paused.",
         )
     } else {
         gettext(
@@ -1070,10 +1070,10 @@ fn start_with_computer_row(
 mod tests {
     use super::{RELEASE_NOTES_URL, RowText, row_matches, section_matches};
 
-    /// macOS has a menu bar where Linux and Windows have a tray, and the
+    /// macOS has the notch player where Linux and Windows have a tray, and the
     /// start-up choices say so (#1006).
     #[test]
-    fn starting_hidden_names_the_menu_bar_on_macos_and_the_tray_elsewhere() {
+    fn starting_hidden_names_the_notch_on_macos_and_the_tray_elsewhere() {
         use fastframe_autostart::{Start, State};
         let locale = crate::i18n::Locale::English;
         let [_, _, (_, hidden)] = super::start_with_computer_choices(locale);
@@ -1090,15 +1090,9 @@ mod tests {
         ];
         for text in texts {
             if cfg!(target_os = "macos") {
-                assert!(
-                    text.contains("menu bar") && !text.contains("tray"),
-                    "{text}"
-                );
+                assert!(text.contains("notch") && !text.contains("tray"), "{text}");
             } else {
-                assert!(
-                    text.contains("tray") && !text.contains("menu bar"),
-                    "{text}"
-                );
+                assert!(text.contains("tray") && !text.contains("notch"), "{text}");
             }
         }
     }

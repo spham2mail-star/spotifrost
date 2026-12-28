@@ -25,6 +25,8 @@ pub mod limiter;
 pub mod link;
 pub mod local_tags;
 #[cfg(target_os = "macos")]
+pub mod mac_dock;
+#[cfg(target_os = "macos")]
 pub mod mac_glass;
 #[cfg(target_os = "macos")]
 pub mod mac_links;

@@ -373,6 +373,9 @@ pub struct App {
     /// every frame, so the answer is kept until the artwork changes.
     media_art: Option<(String, PathBuf)>,
     tray: Option<fastframe_tray::Tray>,
+    /// Clicks on the Dock icon, which bring a closed window back.
+    #[cfg(target_os = "macos")]
+    dock: fastframe_tray::Dock,
     /// A hidden start's deadline for a panel to show the tray item: a start
     /// at login can beat the desktop's tray host, and without one by then
     /// the window opens, since nothing else could bring it back.
@@ -898,13 +901,16 @@ impl fastframe_shell::Resident for App {
         }
     }
 
-    /// A start at login in the tray (`--start-hidden`). Without a tray, or
-    /// with "Keep music playing when the window closes" off, closing the
-    /// window would quit, so there is no way back to a hidden one: the
-    /// window opens instead.
+    /// A start at login in the tray, or on macOS in the notch
+    /// (`--start-hidden`). Without a tray where one is needed, or with "Keep
+    /// music playing when the window closes" off, closing the window would
+    /// quit, so there is no way back to a hidden one: the window opens
+    /// instead.
     fn start_hidden(&mut self) -> bool {
-        if self.tray.is_none() || !self.settings.keep_playing_in_background {
-            log::info!("starting with the window: nothing would keep Spotifrost in the tray");
+        // macOS has the Dock and the notch player, never a tray item.
+        let way_back = cfg!(target_os = "macos") || self.tray.is_some();
+        if !way_back || !self.settings.keep_playing_in_background {
+            log::info!("starting with the window: nothing would keep Spotifrost running hidden");
             return false;
         }
         self.begin_hidden_start(Instant::now());
@@ -1115,6 +1121,11 @@ impl App {
             system_appearance,
             media_art: None,
             tray,
+            #[cfg(target_os = "macos")]
+            dock: {
+                let wake = waker.clone();
+                fastframe_tray::Dock::spawn(move || wake.wake())
+            },
             tray_wait: None,
             autostart: None,
             autostart_wanted: None,
@@ -1427,6 +1438,8 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.attach();
         }
+        #[cfg(target_os = "macos")]
+        self.dock.attach();
         // A window that comes back full screen from an earlier run opens as
         // an ordinary window where the app starts windowed (#1127).
         let restored_full_screen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
@@ -1462,11 +1475,16 @@ impl App {
                 .is_some_and(fastframe_tray::Tray::is_shown)
     }
 
-    /// Runs without a window from the start. The macOS menu-bar item is
-    /// otherwise made when a window attaches the tray, so it is made now;
-    /// a tray no panel shows yet gets [`TRAY_WAIT`] to appear.
+    /// Runs without a window from the start: a tray no panel shows yet gets
+    /// [`TRAY_WAIT`] to appear, and on macOS the Dock icon answers clicks
+    /// before any window has set that up.
     fn begin_hidden_start(&mut self, now: Instant) {
         self.window_hidden = true;
+        #[cfg(target_os = "macos")]
+        {
+            crate::mac_dock::ensure_delegate();
+            self.dock.attach();
+        }
         if let Some(tray) = &mut self.tray {
             tray.create_item();
             if !tray.is_shown() {
@@ -1539,6 +1557,10 @@ impl App {
         match result {
             Ok(state) => {
                 self.autostart = Some(state);
+                #[cfg(target_os = "macos")]
+                crate::mac_dock::set_relaunch_off(
+                    state.start() == Some(fastframe_autostart::Start::Hidden),
+                );
                 if let AutostartRequest::Set(asked) = request
                     && self.autostart_wanted == Some(asked)
                 {
@@ -4327,6 +4349,14 @@ impl App {
                 Event::Menu(_) => continue,
             };
             self.actions.push(action);
+        }
+    }
+
+    /// A click on the Dock icon, or opening the app again, shows the window.
+    #[cfg(target_os = "macos")]
+    fn handle_dock_clicks(&mut self) {
+        if self.dock.events().contains(&fastframe_tray::Event::Show) {
+            self.actions.push(Action::ShowWindow);
         }
     }
 
@@ -12621,6 +12651,8 @@ impl App {
         self.sync_motion(ctx);
         self.handle_tray();
         #[cfg(target_os = "macos")]
+        self.handle_dock_clicks();
+        #[cfg(target_os = "macos")]
         self.handle_dock_menu();
         #[cfg(target_os = "macos")]
         self.handle_notch_commands();
@@ -20695,14 +20727,47 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// No tray, or closing set to quit: a start in the tray opens the window.
+    /// No tray where one is needed, or closing set to quit: a hidden start
+    /// opens the window.
     #[test]
     fn a_hidden_start_without_a_way_back_opens_the_window() {
         use fastframe_shell::Resident;
         let mut app = test_app("hidden-start-no-tray");
         assert!(app.tray.is_none());
+        if cfg!(target_os = "macos") {
+            app.settings.keep_playing_in_background = false;
+        }
         assert!(!Resident::start_hidden(&mut app));
         assert!(!app.window_hidden);
+        app.backend.shutdown();
+    }
+
+    /// macOS has no tray item, and starts hidden in the notch all the same,
+    /// with last session's song there paused.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hidden_start_on_macos_waits_in_the_notch_with_the_last_song() {
+        use fastframe_shell::Resident;
+        let mut app = test_app("hidden-start-notch");
+        app.resume_track = Some("spotify:track:last".into());
+        app.track_cache.insert(
+            "last".into(),
+            Track {
+                id: Some("last".into()),
+                uri: "spotify:track:last".into(),
+                name: "Last".into(),
+                ..Track::default()
+            },
+        );
+        assert!(app.tray.is_none());
+        assert!(Resident::start_hidden(&mut app));
+        assert!(app.window_hidden);
+        assert_eq!(app.tray_wait, None, "no panel to wait for");
+        assert!(!app.wants_show);
+        assert!(
+            app.now_playing()
+                .is_some_and(|now| now.title == "Last" && !now.playing)
+        );
         app.backend.shutdown();
     }
 
@@ -22698,7 +22763,10 @@ mod tests {
         let mut app = headless_app();
         let ctx = egui::Context::default();
         let url = "https://i.scdn.co/image/metered";
-        change_power(&app, |conditions| conditions.metered = true);
+        app.power = crate::power::Power::fixed(crate::power::Conditions {
+            metered: true,
+            ..Default::default()
+        });
         assert_eq!(app.media_art_file(&ctx, url), None);
         assert!(
             app.backend.art().prefetch(&ctx, url),

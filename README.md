@@ -31,6 +31,9 @@ You need **Spotify Premium** to play music.
   play/pause mark on the right. Hover to slide out Previous, Play/Pause and
   Next. Click the cover to bring the window back. On a screen without a notch
   it shows as a small pill at the top center. You can turn it off in Settings.
+- **Start in the notch.** Choose **Settings → Start with your computer → In
+  the notch**, and Spotifrost opens when you log in with your last song paused
+  in the notch and no window. Click the cover or the Dock icon for the window.
 - **Dock icon brings the window back** after you close it.
 
 **Removed**
