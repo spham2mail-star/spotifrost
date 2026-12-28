@@ -21,8 +21,8 @@ struct Cli {
     #[arg(short, long)]
     verbose: bool,
 
-    /// Start in the tray, without a window, as a start at login in the
-    /// tray does. Without the tray, or with "Keep music playing when the
+    /// Start without a window, in the tray or on macOS in the notch, as a
+    /// start at login there does. Without a tray where one is needed, or with "Keep music playing when the
     /// window closes" off, the window opens anyway.
     #[arg(long)]
     start_hidden: bool,
@@ -398,6 +398,12 @@ pub(crate) fn run() -> eframe::Result<()> {
     // sleeps until the waker wakes it.
     #[cfg(target_os = "macos")]
     let shell = shell.idle(fastframe_tray::idle);
+    // A hidden start shows the notch player before any window sets its waker.
+    #[cfg(target_os = "macos")]
+    {
+        let waker = waker.clone();
+        spotifrost::notch::set_waker(move || waker.wake());
+    }
     shell.run(|lease| {
         #[cfg(windows)]
         let creator_waker = waker.clone();
@@ -509,8 +515,8 @@ pub(crate) fn run() -> eframe::Result<()> {
     })
 }
 
-/// Whether the first window waits in the tray: asked for (a start at login
-/// in the tray), with no link to show.
+/// Whether the first window waits, in the tray or the notch: asked for (a
+/// hidden start at login), with no link to show.
 fn start_hidden(requested: bool, link: bool) -> bool {
     requested && !link
 }
